@@ -10,5 +10,5 @@
   "iot_class": "local_push",
   "loggers": ["vitreaclient"],
   "quality_scale": "silver",
-  "requirements": ["vitreaclient==0.2.0"]
+  "requirements": ["vitreaclient==0.2.1"]
 }
