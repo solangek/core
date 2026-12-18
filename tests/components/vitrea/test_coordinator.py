@@ -3,13 +3,12 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from vitreaclient.constants import DeviceStatus
 
 from homeassistant.components.vitrea.coordinator import VitreaCoordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
-
-from tests.common import MockConfigEntry
 
 
 async def test_coordinator_handle_unhandled_device_status(

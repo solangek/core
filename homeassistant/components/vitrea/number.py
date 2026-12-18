@@ -1,7 +1,7 @@
 """Number platform for Vitrea integration."""
 
 import logging
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity
 from homeassistant.const import UnitOfTime
@@ -66,6 +66,7 @@ class VitreaTimerControl(CoordinatorEntity[VitreaCoordinator], NumberEntity):
         self._attr_name = f"Timer {self._key}"
 
     @property
+    @override
     def native_value(self) -> float | None:
         """Return the current boiler timer value in minutes."""
         if self.coordinator.data and self._device_key in self.coordinator.data:
@@ -74,6 +75,7 @@ class VitreaTimerControl(CoordinatorEntity[VitreaCoordinator], NumberEntity):
                 return float(timer)
         return None
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Set the boiler timer duration in minutes."""
         minutes = int(value)

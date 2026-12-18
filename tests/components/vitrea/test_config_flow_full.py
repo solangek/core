@@ -3,14 +3,13 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.vitrea.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-
-from tests.common import MockConfigEntry
 
 TEST_USER_INPUT = {CONF_HOST: "127.0.0.1", CONF_PORT: 80}
 
@@ -33,7 +32,7 @@ async def test_user_flow_success(hass: HomeAssistant) -> None:
         """Mock test connection that succeeds."""
         return
 
-    with patch("homeassistant.components.vitrea.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.vitrea.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
         )

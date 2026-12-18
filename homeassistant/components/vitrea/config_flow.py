@@ -1,10 +1,10 @@
 """Config flow for Vitrea integration."""
 
 import logging
-from typing import Any
+from typing import Any, override
 
+import probatio
 from vitreaclient import VitreaClient
-import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -20,6 +20,7 @@ class VitreaConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 1
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -30,9 +31,7 @@ class VitreaConfigFlow(ConfigFlow, domain=DOMAIN):
             host = user_input[CONF_HOST]
             port = user_input[CONF_PORT]
 
-            # Set unique_id to prevent duplicates based on host
-            await self.async_set_unique_id(host)
-            self._abort_if_unique_id_configured()
+            self._async_abort_entries_match({CONF_HOST: host})
 
             try:
                 # Test connection
@@ -54,10 +53,10 @@ class VitreaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_HOST): str,
-                    vol.Optional(CONF_PORT, default=DEFAULT_PORT): int,
+                    probatio.Required(CONF_HOST): str,
+                    probatio.Optional(CONF_PORT, default=DEFAULT_PORT): int,
                 }
             ),
             errors=errors,
@@ -94,10 +93,10 @@ class VitreaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_HOST, default=entry.data[CONF_HOST]): str,
-                    vol.Optional(
+                    probatio.Required(CONF_HOST, default=entry.data[CONF_HOST]): str,
+                    probatio.Optional(
                         CONF_PORT, default=entry.data.get(CONF_PORT, DEFAULT_PORT)
                     ): int,
                 }

@@ -1,7 +1,7 @@
 """Switch platform for Vitrea integration."""
 
 import logging
-from typing import Any
+from typing import Any, override
 
 from vitreaclient import DeviceStatus
 
@@ -9,7 +9,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -24,7 +24,7 @@ PARALLEL_UPDATES = 1
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: VitreaConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up switch entities from a config entry."""
     coordinator = entry.runtime_data
@@ -44,7 +44,6 @@ class VitreaSwitch(CoordinatorEntity[VitreaCoordinator], SwitchEntity):
     """Representation of a Vitrea switch."""
 
     _attr_has_entity_name = True
-    _attr_should_poll = False
 
     def __init__(
         self, coordinator: VitreaCoordinator, entity_id: str, data: dict[str, Any]
@@ -56,24 +55,22 @@ class VitreaSwitch(CoordinatorEntity[VitreaCoordinator], SwitchEntity):
         self._node = data["node"]
         self._key = data["key"]
         self._attr_unique_id = entity_id
-
-        # Modern naming pattern with device info
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._node)},
             name=f"Node {self._node}",
             manufacturer="Vitrea",
         )
-
-        # For switches, use descriptive names
         self._attr_name = f"Switch {self._key}"
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if switch is on."""
         if self.coordinator.data and self._entity_id in self.coordinator.data:
             return self.coordinator.data[self._entity_id].get("state", False)
         return None
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         _LOGGER.debug("turn_on switch %s/%s", self._node, self._key)
@@ -86,6 +83,7 @@ class VitreaSwitch(CoordinatorEntity[VitreaCoordinator], SwitchEntity):
                 translation_key="communication_error",
             ) from err
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         _LOGGER.debug("turn_off switch %s/%s", self._node, self._key)

@@ -940,6 +940,7 @@ FLOWS = {
         "vilfo",
         "vistapool",
         "vitesy",
+        "vitrea",
         "vivotek",
         "vizio",
         "vlc_telnet",

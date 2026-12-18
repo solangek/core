@@ -3,15 +3,15 @@
 from collections.abc import Callable
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import Any, override
 
 from vitreaclient import DeviceStatus, VitreaClient, VitreaResponse
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
+from .models import VitreaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,7 +30,10 @@ class VitreaCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     """Coordinator to manage Vitrea device data and dynamic entity discovery."""
 
     def __init__(
-        self, hass: HomeAssistant, client: VitreaClient, config_entry: ConfigEntry
+        self,
+        hass: HomeAssistant,
+        client: VitreaClient,
+        config_entry: VitreaConfigEntry,
     ) -> None:
         """Initialize the coordinator."""
         # Use a longer update interval since we're primarily event-driven
@@ -109,6 +112,7 @@ class VitreaCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # Notify all listeners of the data update
         self.async_set_updated_data(self.data)
 
+    @override
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
         """Fetch data from Vitrea (fallback polling)."""
         try:
@@ -131,6 +135,7 @@ class VitreaCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             _LOGGER.error("Failed to setup Vitrea coordinator: %s", err)
             raise
 
+    @override
     async def async_shutdown(self) -> None:
         """Clean up the coordinator."""
         try:

@@ -1,7 +1,7 @@
 """Cover platform for Vitrea integration."""
 
 import logging
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.cover import CoverEntity, CoverEntityFeature
 from homeassistant.core import HomeAssistant
@@ -46,7 +46,6 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
         | CoverEntityFeature.SET_POSITION
     )
     _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_assumed_state = True
 
     def __init__(
@@ -59,18 +58,15 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
         self._node = data["node"]
         self._key = data["key"]
         self._attr_unique_id = entity_id
-
-        # Modern naming pattern with device info
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._node)},
             name=f"Node {self._node}",
             manufacturer="Vitrea",
         )
-
-        # For specific blinds/covers, use descriptive names
-        self._attr_name = f"Blind {self._key}"  # e.g., "Blind 1", "Blind bedroom"
+        self._attr_name = f"Blind {self._key}"
 
     @property
+    @override
     def current_cover_position(self) -> int | None:
         """Return current position of cover."""
         if self.coordinator.data and self._entity_id in self.coordinator.data:
@@ -78,6 +74,7 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
         return None
 
     @property
+    @override
     def is_closed(self) -> bool:
         """Return if the cover is closed."""
         position = self.current_cover_position
@@ -89,6 +86,7 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
         position = self.current_cover_position
         return position == 100 if position is not None else False
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         _LOGGER.debug("open_cover %s/%s", self._node, self._key)
@@ -101,6 +99,7 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
                 translation_key="communication_error",
             ) from err
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         _LOGGER.debug("close_cover %s/%s", self._node, self._key)
@@ -113,6 +112,7 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
                 translation_key="communication_error",
             ) from err
 
+    @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Set the cover position."""
         position = kwargs.get("position")
@@ -130,6 +130,7 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
                 translation_key="communication_error",
             ) from err
 
+    @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
         try:

@@ -13,11 +13,10 @@ from .models import VitreaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-# List the platforms that you want to support
-_PLATFORMS = [Platform.COVER, Platform.SWITCH, Platform.NUMBER]
+_PLATFORMS = [Platform.COVER, Platform.NUMBER, Platform.SWITCH]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: VitreaConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: VitreaConfigEntry) -> None:
     """Set up vitrea from a config entry."""
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
@@ -52,15 +51,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VitreaConfigEntry) -> bo
             f"Timeout connecting to Vitrea at {host}:{port}"
         ) from ex
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: VitreaConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: VitreaConfigEntry) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, _PLATFORMS)
-
-    # Clean up coordinator
-    if unload_ok and hasattr(entry, "runtime_data"):
-        await entry.runtime_data.async_shutdown()
-
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)
+    await entry.runtime_data.async_shutdown()
