@@ -1,198 +1,89 @@
-"""Test the Vitrea coordinator."""
+"""Test how the vitrea integration follows the connection to the box."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import timedelta
+from unittest.mock import MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
-from vitreaclient.constants import DeviceStatus
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from vitreaclient import DeviceStatus, VitreaResponse
 
-from homeassistant.components.vitrea.coordinator import VitreaCoordinator
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import UpdateFailed
+
+from . import emit_status
+
+ENTITY_ID = "cover.node_01_blind_01"
 
 
-async def test_coordinator_handle_unhandled_device_status(
+async def _advance(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, delta: timedelta
+) -> None:
+    """Let the coordinator reach its next scheduled refresh."""
+    freezer.tick(delta + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _is_available(hass: HomeAssistant) -> bool:
+    """Return if the cover is available."""
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    return state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_entities_unavailable_while_disconnected(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    mock_vitrea_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Entities are unavailable during an outage and recover soon after it."""
+    mock_vitrea_client.status_request.reset_mock()
+    mock_vitrea_client.is_connected.return_value = False
+    await _advance(hass, freezer, timedelta(minutes=5))
+    assert not _is_available(hass)
+    mock_vitrea_client.status_request.assert_not_called()
+
+    mock_vitrea_client.is_connected.return_value = True
+    await _advance(hass, freezer, timedelta(seconds=30))
+    assert _is_available(hass)
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("side_effect", [ConnectionError, TimeoutError, RuntimeError])
+async def test_entities_unavailable_on_failed_request(
+    hass: HomeAssistant,
+    mock_vitrea_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    side_effect: type[Exception],
+) -> None:
+    """Entities are unavailable when the box cannot be asked for its status."""
+    mock_vitrea_client.status_request.side_effect = side_effect
+    await _advance(hass, freezer, timedelta(minutes=5))
+    assert not _is_available(hass)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unhandled_status_is_ignored(
+    hass: HomeAssistant, mock_vitrea_client: MagicMock
+) -> None:
+    """A status without a matching platform does not create an entity."""
+    entities = hass.states.async_entity_ids()
+    emit_status(mock_vitrea_client, "01", "09", DeviceStatus.SATELLITE_SHORT, None)
+    await hass.async_block_till_done()
+    assert hass.states.async_entity_ids() == entities
+
+
+async def test_unload_stops_listening(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
     mock_vitrea_client: MagicMock,
 ) -> None:
-    """Test coordinator handles unhandled device status."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
+    """Unloading removes the status listener and disconnects."""
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
 
-    # Create event with unknown status
-    mock_event = MagicMock()
-    mock_event.node = "01"
-    mock_event.key = "01"
-    mock_event.status = "UNKNOWN_STATUS"  # Not in DEVICE_STATUS_TO_PLATFORM map
-    mock_event.data = "050"
-
-    # This should log debug and return early
-    with patch("homeassistant.components.vitrea.coordinator._LOGGER") as mock_logger:
-        coordinator._handle_status_event(mock_event)
-        mock_logger.debug.assert_called_once_with(
-            "Unhandled device status: %s", "UNKNOWN_STATUS"
-        )
-
-    # Data should not be updated
-    assert coordinator.data is None or "01_01" not in (coordinator.data or {})
-
-
-async def test_coordinator_no_callback_registered(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator warning when no callback registered for platform."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Don't register any callbacks
-    # coordinator.set_entity_add_callback("cover", ...)
-
-    # Create event
-    mock_event = MagicMock()
-    mock_event.node = "01"
-    mock_event.key = "01"
-    mock_event.status = DeviceStatus.BLIND
-    mock_event.data = "050"
-
-    with patch("homeassistant.components.vitrea.coordinator._LOGGER") as mock_logger:
-        coordinator._handle_status_event(mock_event)
-
-        # Should warn about no callback
-        mock_logger.warning.assert_called_once_with(
-            "No callback registered for platform %s", "cover"
-        )
-
-
-async def test_coordinator_update_data_connection_error(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator handles connection error during update."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Make status_request raise ConnectionError
-    mock_vitrea_client.status_request.side_effect = ConnectionError("Connection lost")
-
-    with pytest.raises(UpdateFailed, match="Error communicating with Vitrea"):
-        await coordinator._async_update_data()
-
-
-async def test_coordinator_update_data_timeout_error(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator handles timeout error during update."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Make status_request raise TimeoutError
-    mock_vitrea_client.status_request.side_effect = TimeoutError("Request timeout")
-
-    with pytest.raises(UpdateFailed, match="Error communicating with Vitrea"):
-        await coordinator._async_update_data()
-
-
-async def test_coordinator_update_data_generic_error(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator handles generic error during update."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Make status_request raise generic Exception
-    mock_vitrea_client.status_request.side_effect = RuntimeError("Unexpected error")
-
-    with pytest.raises(UpdateFailed, match="Vitrea API error"):
-        await coordinator._async_update_data()
-
-
-async def test_coordinator_async_setup_error(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator handles setup error."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Make connect raise an error
-    mock_vitrea_client.connect.side_effect = RuntimeError("Setup failed")
-
-    with pytest.raises(RuntimeError, match="Setup failed"):
-        await coordinator.async_setup()
-
-
-async def test_coordinator_async_shutdown_error(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator handles error during shutdown."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Make disconnect raise an error
-    mock_vitrea_client.disconnect.side_effect = ConnectionError("Disconnect failed")
-
-    # Should log warning but not raise
-    with patch("homeassistant.components.vitrea.coordinator._LOGGER") as mock_logger:
-        await coordinator.async_shutdown()
-        mock_logger.warning.assert_called_once()
-
-
-async def test_coordinator_update_existing_entity(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator updates existing entity data."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Track if callback was called
-    callback_called = False
-
-    def add_entity_callback(entity_id: str, data: dict) -> None:
-        nonlocal callback_called
-        callback_called = True
-
-    coordinator.set_entity_add_callback("cover", add_entity_callback)
-
-    # First event - should trigger callback
-    mock_event = MagicMock()
-    mock_event.node = "01"
-    mock_event.key = "01"
-    mock_event.status = DeviceStatus.BLIND
-    mock_event.data = "050"
-
-    coordinator._handle_status_event(mock_event)
-    assert callback_called
-    assert coordinator.data["01_01"]["position"] == 50
-
-    # Reset callback flag
-    callback_called = False
-
-    # Second event for same entity - should NOT trigger callback
-    mock_event.data = "075"
-    coordinator._handle_status_event(mock_event)
-    assert not callback_called
-    assert coordinator.data["01_01"]["position"] == 75
-
-
-async def test_coordinator_update_data_no_data(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_vitrea_client: MagicMock,
-) -> None:
-    """Test coordinator update returns empty dict when no data."""
-    coordinator = VitreaCoordinator(hass, mock_vitrea_client, mock_config_entry)
-
-    # Ensure data is None initially
-    assert coordinator.data is None
-
-    # Reset status_request to not trigger callback
-    mock_vitrea_client.status_request = AsyncMock()
-
-    # Call _async_update_data - should return empty dict (line 114)
-    result = await coordinator._async_update_data()
-    assert result == {}
+    assert init_integration.state is ConfigEntryState.NOT_LOADED
+    assert not mock_vitrea_client.emitter._events[VitreaResponse.STATUS]
+    mock_vitrea_client.disconnect.assert_awaited_once()

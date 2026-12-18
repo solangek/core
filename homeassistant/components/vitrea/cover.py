@@ -1,20 +1,20 @@
 """Cover platform for Vitrea integration."""
 
-import logging
 from typing import Any, override
 
-from homeassistant.components.cover import CoverEntity, CoverEntityFeature
+from vitreaclient import DeviceStatus
+
+from homeassistant.components.cover import (
+    CoverEntity,
+    CoverEntityFeature,
+    CoverServiceArgument,
+)
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .coordinator import VitreaCoordinator
+from .entity import VitreaEntity, async_setup_vitrea_entities
 from .models import VitreaConfigEntry
-
-_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 1
 
@@ -25,18 +25,12 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up cover entities from a config entry."""
-    coordinator = entry.runtime_data
-
-    def add_new_cover_entity(entity_id: str, data: dict[str, Any]) -> None:
-        """Add a new cover entity discovered after setup."""
-        _LOGGER.info("Adding new cover entity: %s", entity_id)
-        new_entity = VitreaCover(coordinator, entity_id, data)
-        async_add_entities([new_entity])
-
-    coordinator.set_entity_add_callback("cover", add_new_cover_entity)
+    async_setup_vitrea_entities(
+        entry, async_add_entities, VitreaCover, {DeviceStatus.BLIND}
+    )
 
 
-class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
+class VitreaCover(VitreaEntity, CoverEntity):
     """Representation of a Vitrea cover."""
 
     _attr_supported_features = (
@@ -45,98 +39,44 @@ class VitreaCover(CoordinatorEntity[VitreaCoordinator], CoverEntity):
         | CoverEntityFeature.STOP
         | CoverEntityFeature.SET_POSITION
     )
-    _attr_has_entity_name = True
     _attr_assumed_state = True
 
-    def __init__(
-        self, coordinator: VitreaCoordinator, entity_id: str, data: dict[str, Any]
-    ) -> None:
+    def __init__(self, coordinator: VitreaCoordinator, device_key: str) -> None:
         """Initialize the cover."""
-        super().__init__(coordinator)
-
-        self._entity_id = entity_id
-        self._node = data["node"]
-        self._key = data["key"]
-        self._attr_unique_id = entity_id
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._node)},
-            name=f"Node {self._node}",
-            manufacturer="Vitrea",
-        )
+        super().__init__(coordinator, device_key)
+        self._attr_unique_id = device_key
         self._attr_name = f"Blind {self._key}"
 
     @property
     @override
     def current_cover_position(self) -> int | None:
         """Return current position of cover."""
-        if self.coordinator.data and self._entity_id in self.coordinator.data:
-            return self.coordinator.data[self._entity_id]["position"]
-        return None
+        return self._device_data.get("position")
 
     @property
     @override
     def is_closed(self) -> bool:
         """Return if the cover is closed."""
-        position = self.current_cover_position
-        return position == 0 if position is not None else False
-
-    @property
-    def is_open(self) -> bool:
-        """Return if the cover is open."""
-        position = self.current_cover_position
-        return position == 100 if position is not None else False
+        return self.current_cover_position == 0
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
-        _LOGGER.debug("open_cover %s/%s", self._node, self._key)
-
-        try:
-            await self.coordinator.client.blind_open(self._node, self._key)
-        except (OSError, TimeoutError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err
+        await self._async_send(self.coordinator.client.blind_open)
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
-        _LOGGER.debug("close_cover %s/%s", self._node, self._key)
-
-        try:
-            await self.coordinator.client.blind_close(self._node, self._key)
-        except (OSError, TimeoutError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err
+        await self._async_send(self.coordinator.client.blind_close)
 
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Set the cover position."""
-        position = kwargs.get("position")
-        if position is None:
-            _LOGGER.error("Cover position missing POSITION value")
-            return
-
-        _LOGGER.debug("set_cover_position %s/%s: %s", self._node, self._key, position)
-
-        try:
-            await self.coordinator.client.blind_percent(self._node, self._key, position)
-        except (OSError, TimeoutError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err
+        await self._async_send(
+            self.coordinator.client.blind_percent, kwargs[CoverServiceArgument.POSITION]
+        )
 
     @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
-        try:
-            await self.coordinator.client.blind_stop(self._node, self._key)
-        except (OSError, TimeoutError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err
+        await self._async_send(self.coordinator.client.blind_stop)

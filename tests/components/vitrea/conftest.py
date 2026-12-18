@@ -5,12 +5,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from vitreaclient import VitreaResponse
-from vitreaclient.constants import DeviceStatus
+from vitreaclient import DeviceStatus
+from vitreaclient.api import EventEmitter
 
 from homeassistant.components.vitrea.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
+
+from . import emit_status
 
 
 @pytest.fixture
@@ -35,35 +37,16 @@ def mock_vitrea_client() -> Generator[MagicMock]:
     client.disconnect = AsyncMock()
     client.start_read_task = AsyncMock()
 
-    # Store the callback for entity discovery simulation
-    client._status_callback = None
+    # The real emitter keeps the mock honest: on() does not return an unsubscribe
+    client.emitter = EventEmitter()
+    client.on = client.emitter.on
+    client.off = client.emitter.off
+    client.is_connected.return_value = True
 
-    def mock_on(event_type, callback):
-        """Mock the on method to store the callback."""
+    async def mock_status_request() -> None:
+        """Report a cover at 50%, as the box does when asked for its status."""
+        emit_status(client, "01", "01", DeviceStatus.BLIND, "050")
 
-        if event_type == VitreaResponse.STATUS:  # Compare with enum value
-            client._status_callback = callback
-        return MagicMock()  # Return a mock unsubscribe function
-
-    def mock_off(event_type, callback):
-        """Mock the off method."""
-
-        if event_type == VitreaResponse.STATUS:
-            client._status_callback = None
-
-    async def mock_status_request():
-        """Mock status request that triggers entity discovery."""
-        if client._status_callback:
-            # Simulate discovering a cover entity
-            mock_event = MagicMock()
-            mock_event.node = "01"
-            mock_event.key = "01"
-            mock_event.status = DeviceStatus.BLIND
-            mock_event.data = "050"  # 50% position
-            client._status_callback(mock_event)
-
-    client.on = mock_on
-    client.off = mock_off
     # Use AsyncMock but set side_effect to call our custom mock function
     client.status_request = AsyncMock(side_effect=mock_status_request)
     client.blind_open = AsyncMock()

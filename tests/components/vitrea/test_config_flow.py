@@ -1,5 +1,6 @@
 """Test the Vitrea config flow."""
 
+import asyncio
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -95,6 +96,41 @@ async def test_form_error_recovery(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == user_input
+
+
+async def test_form_gives_up_connecting(
+    hass: HomeAssistant, mock_vitrea_client: MagicMock
+) -> None:
+    """The form shows an error when the client keeps trying to connect."""
+    user_input = {CONF_HOST: "192.168.1.100", CONF_PORT: 3000}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    mock_vitrea_client.connect.side_effect = asyncio.Event().wait
+    with (
+        patch(
+            "homeassistant.components.vitrea.config_flow.VitreaClient",
+            return_value=mock_vitrea_client,
+        ),
+        patch(
+            "homeassistant.components.vitrea.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        with patch("homeassistant.components.vitrea.config_flow.CONNECT_TIMEOUT", 0):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], user_input
+            )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "timeout_connect"}
+        mock_vitrea_client.disconnect.assert_awaited_once()
+
+        mock_vitrea_client.connect.side_effect = None
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_form_already_configured(hass: HomeAssistant) -> None:

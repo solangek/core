@@ -1,22 +1,16 @@
 """Switch platform for Vitrea integration."""
 
-import logging
 from typing import Any, override
 
 from vitreaclient import DeviceStatus
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .coordinator import VitreaCoordinator
+from .entity import VitreaEntity, async_setup_vitrea_entities
 from .models import VitreaConfigEntry
-
-_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 1
 
@@ -27,71 +21,40 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up switch entities from a config entry."""
-    coordinator = entry.runtime_data
+    async_setup_vitrea_entities(
+        entry,
+        async_add_entities,
+        VitreaSwitch,
+        {
+            DeviceStatus.SWITCH_ON,
+            DeviceStatus.SWITCH_OFF,
+            DeviceStatus.BOILER_ON,
+            DeviceStatus.BOILER_OFF,
+        },
+    )
 
-    def add_new_switch_entity(entity_id: str, data: dict[str, Any]) -> None:
-        """Add a new switch entity discovered after setup."""
-        if data.get("status") in (DeviceStatus.BOILER_ON, DeviceStatus.BOILER_OFF):
-            coordinator.create_timer_entity(data)
-        _LOGGER.info("Adding new switch entity: %s", entity_id)
-        new_entity = VitreaSwitch(coordinator, entity_id, data)
-        async_add_entities([new_entity])
 
-    coordinator.set_entity_add_callback("switch", add_new_switch_entity)
-
-
-class VitreaSwitch(CoordinatorEntity[VitreaCoordinator], SwitchEntity):
+class VitreaSwitch(VitreaEntity, SwitchEntity):
     """Representation of a Vitrea switch."""
 
-    _attr_has_entity_name = True
-
-    def __init__(
-        self, coordinator: VitreaCoordinator, entity_id: str, data: dict[str, Any]
-    ) -> None:
+    def __init__(self, coordinator: VitreaCoordinator, device_key: str) -> None:
         """Initialize the switch."""
-        super().__init__(coordinator)
-
-        self._entity_id = entity_id
-        self._node = data["node"]
-        self._key = data["key"]
-        self._attr_unique_id = entity_id
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._node)},
-            name=f"Node {self._node}",
-            manufacturer="Vitrea",
-        )
+        super().__init__(coordinator, device_key)
+        self._attr_unique_id = device_key
         self._attr_name = f"Switch {self._key}"
 
     @property
     @override
     def is_on(self) -> bool | None:
         """Return true if switch is on."""
-        if self.coordinator.data and self._entity_id in self.coordinator.data:
-            return self.coordinator.data[self._entity_id].get("state", False)
-        return None
+        return self._device_data.get("state")
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
-        _LOGGER.debug("turn_on switch %s/%s", self._node, self._key)
-
-        try:
-            await self.coordinator.client.key_on(self._node, self._key)
-        except (OSError, TimeoutError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err
+        await self._async_send(self.coordinator.client.key_on)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
-        _LOGGER.debug("turn_off switch %s/%s", self._node, self._key)
-
-        try:
-            await self.coordinator.client.key_off(self._node, self._key)
-        except (OSError, TimeoutError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="communication_error",
-            ) from err
+        await self._async_send(self.coordinator.client.key_off)

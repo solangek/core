@@ -1,5 +1,6 @@
 """Test the vitrea integration setup and unloading."""
 
+import asyncio
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -41,7 +42,7 @@ async def test_setup_entry(
     [
         (ConnectionError, ConfigEntryState.SETUP_RETRY),
         (TimeoutError, ConfigEntryState.SETUP_RETRY),
-        (RuntimeError, ConfigEntryState.SETUP_ERROR),
+        (RuntimeError, ConfigEntryState.SETUP_RETRY),
     ],
 )
 async def test_setup_entry_connection_failed(
@@ -60,6 +61,48 @@ async def test_setup_entry_connection_failed(
         assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
     assert mock_config_entry.state is expected_exception
+
+
+async def test_setup_entry_gives_up_connecting(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_vitrea_client: MagicMock,
+) -> None:
+    """Setup is retried later when the client keeps trying to connect."""
+    mock_config_entry.add_to_hass(hass)
+    mock_vitrea_client.connect.side_effect = asyncio.Event().wait
+    with (
+        patch(
+            "homeassistant.components.vitrea.VitreaClient",
+            return_value=mock_vitrea_client,
+        ),
+        patch("homeassistant.components.vitrea.coordinator.CONNECT_TIMEOUT", 0),
+    ):
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_vitrea_client.disconnect.assert_awaited_once()
+
+
+async def test_setup_entry_recovers_from_failed_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_vitrea_client: MagicMock,
+) -> None:
+    """Entities are created when setup succeeds after a failed first refresh."""
+    mock_config_entry.add_to_hass(hass)
+    status_request = mock_vitrea_client.status_request.side_effect
+    mock_vitrea_client.status_request.side_effect = ConnectionError
+    with patch(
+        "homeassistant.components.vitrea.VitreaClient", return_value=mock_vitrea_client
+    ):
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+        mock_vitrea_client.status_request.side_effect = status_request
+        assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert hass.states.get("cover.node_01_blind_01") is not None
 
 
 async def test_unload_entry(

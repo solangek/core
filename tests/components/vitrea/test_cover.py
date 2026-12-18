@@ -4,10 +4,14 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from vitreaclient import DeviceStatus
 
+from homeassistant.components.cover import CoverState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+
+from . import emit_status
 
 ENTITY_ID = "cover.node_01_blind_01"
 
@@ -126,29 +130,27 @@ async def test_cover_action_raises_on_client_error(
     getattr(mock_vitrea_client, client_method).assert_called_once_with(*expected_args)
 
 
-async def test_cover_position_no_coordinator_data(
+@pytest.mark.parametrize(
+    ("data", "state", "position"),
+    [
+        pytest.param("000", CoverState.CLOSED, 0, id="closed"),
+        pytest.param("075", CoverState.OPEN, 75, id="partly_open"),
+        pytest.param("100", CoverState.OPEN, 100, id="open"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_cover_state_updates_from_events(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    mock_vitrea_client: MagicMock,
+    data: str,
+    state: CoverState,
+    position: int,
 ) -> None:
-    """Test cover position returns None when coordinator has no data."""
-    entity = hass.data["entity_components"]["cover"].get_entity(ENTITY_ID)
-    assert entity is not None
+    """The cover follows the position pushed by the box."""
+    emit_status(mock_vitrea_client, "01", "01", DeviceStatus.BLIND, data)
+    await hass.async_block_till_done()
 
-    coordinator = init_integration.runtime_data
-    coordinator.data = None
-
-    assert entity.current_cover_position is None
-
-
-async def test_cover_position_entity_not_in_data(
-    hass: HomeAssistant,
-    init_integration: MockConfigEntry,
-) -> None:
-    """Test cover position returns None when entity not in coordinator data."""
-    entity = hass.data["entity_components"]["cover"].get_entity(ENTITY_ID)
-    assert entity is not None
-
-    coordinator = init_integration.runtime_data
-    coordinator.data = {"99_99": {"position": 50}}
-
-    assert entity.current_cover_position is None
+    cover = hass.states.get(ENTITY_ID)
+    assert cover is not None
+    assert cover.state == state
+    assert cover.attributes["current_position"] == position

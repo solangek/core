@@ -11,17 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-
-def _emit_boiler(
-    client: MagicMock, node: str, key: str, status: DeviceStatus, data: str | None
-) -> None:
-    """Push a boiler status event through the mocked client's callback."""
-    event = MagicMock()
-    event.node = node
-    event.key = key
-    event.status = status
-    event.data = data
-    client._status_callback(event)
+from . import emit_status
 
 
 @pytest.fixture
@@ -32,7 +22,7 @@ async def boiler_timer_entity_id(
     entity_registry: er.EntityRegistry,
 ) -> str:
     """Discover a boiler and return its timer number entity_id."""
-    _emit_boiler(mock_vitrea_client, "02", "01", DeviceStatus.BOILER_ON, "45")
+    emit_status(mock_vitrea_client, "02", "01", DeviceStatus.BOILER_ON, "45")
     await hass.async_block_till_done()
 
     entity_id = entity_registry.async_get_entity_id("number", DOMAIN, "02_01_timer")
@@ -47,7 +37,7 @@ async def test_boiler_creates_switch_and_timer(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """A boiler event creates a switch and a distinct timer, without colliding."""
-    _emit_boiler(mock_vitrea_client, "02", "01", DeviceStatus.BOILER_ON, "45")
+    emit_status(mock_vitrea_client, "02", "01", DeviceStatus.BOILER_ON, "45")
     await hass.async_block_till_done()
 
     assert entity_registry.async_get_entity_id("switch", DOMAIN, "02_01") is not None
@@ -66,7 +56,7 @@ async def test_timer_value_updates_from_events(
     assert state is not None
     assert float(state.state) == 45.0
 
-    _emit_boiler(mock_vitrea_client, "02", "01", DeviceStatus.BOILER_ON, "30")
+    emit_status(mock_vitrea_client, "02", "01", DeviceStatus.BOILER_ON, "30")
     await hass.async_block_till_done()
 
     state = hass.states.get(boiler_timer_entity_id)
